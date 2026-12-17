@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "SyncUp",
+    "slug": "SyncUp",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/syncup-icon.png",
+    "scheme": "syncup",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "icon": "./assets/images/syncup-icon.png"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/images/syncup-adaptive-foreground.png",
+        "monochromeImage": "./assets/images/syncup-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "server",
+      "favicon": "./assets/images/syncup-favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "image": "./assets/images/syncup-splash.png",
+          "imageWidth": 280
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose a photo for your profile or post.",
+          "cameraPermission": "Take a photo for your profile or post.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
