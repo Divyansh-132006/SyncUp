@@ -36,6 +36,10 @@ function publish(event,data,allowed) {
   }
 }
 
+export function inboxChanged(recipient) {
+  publish('inbox.changed',{},id => id===recipient)
+}
+
 export function direct(event,row) {
   publish(event,{ id:row.id,sender_id:row.sender_id,recipient_id:row.recipient_id },
     id => id===row.sender_id || id===row.recipient_id)

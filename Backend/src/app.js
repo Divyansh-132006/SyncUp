@@ -1,3 +1,5 @@
+import { reset } from './modules/auth/reset.js'
+import { notifications, scheduleDelivery } from './modules/notifications.js'
 import { uploads } from './modules/uploads/index.js'
 import { stream } from './events.js'
 import { breaks } from './modules/breaks/index.js'
@@ -12,6 +14,7 @@ import { messages } from './modules/messages/index.js'
 import express from 'express'
 import { pool } from './db/index.js'
 import { auth } from './modules/auth/index.js'
+import { otp } from './modules/auth/otp.js'
 import { users } from './modules/users/index.js'
 import { vouch } from './modules/vouch/index.js'
 import { ApiError, errors, send, requestContext } from './middleware/http.js'
@@ -35,7 +38,17 @@ app.get(['/health','/ready'], async (req, res) => {
   }
   send(res, { db: 'ok', uptime: process.uptime() })
 })
+app.use('/api', (req,res,next) => {
+  if (req.app.locals.deliver && ['POST','PATCH'].includes(req.method) && !req.path.startsWith('/notifications')) {
+    res.once('finish',()=>{ if (res.statusCode<300) void scheduleDelivery() })
+  }
+  next()
+})
+app.use('/api/notifications',authenticate,notifications)
 app.get('/api/events', authenticate, stream)
+app.use('/api/auth', (req,res,next) => { res.set('Cache-Control','no-store'); next() })
+app.use('/api/auth/reset', rateLimit(15), reset)
+app.use('/api/auth/otp', rateLimit(15), otp)
 app.use('/api/auth', rateLimit(20), auth)
 app.post('/api/vouch/request', rateLimit(10))
 app.use('/api/breaks', authenticate, breaks)

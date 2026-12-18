@@ -1,5 +1,6 @@
 import { Router } from 'express'
-import { randomBytes } from 'node:crypto'
+import { createInvite } from '../invite.js'
+import { reveal } from '../../identity.js'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { pool, transaction } from '../../db/index.js'
@@ -15,6 +16,9 @@ const fields = {
   compact_mode: z.boolean(),
   low_data_mode: z.boolean(),
   compress_images: z.boolean(),
+  notify_posts: z.boolean(),
+  notify_circles: z.boolean(),
+  notify_invites: z.boolean(),
   notify_pings: z.boolean(),
   notify_dms: z.boolean(),
   notify_breaks: z.boolean(),
@@ -41,11 +45,13 @@ settings.patch('/me/preferences', async (req,res)=>{
 })
 
 settings.get('/me/invites',async(req,res)=>{
-  send(res,await one(
+  const result = await one(
     `SELECT vouch_quota, COALESCE((SELECT json_agg(json_build_object(
-       'invite_code',code,'expires_at',expires_at) ORDER BY expires_at)
+       'invite_code',sealed_code,'expires_at',expires_at) ORDER BY expires_at)
        FROM invite_codes WHERE created_by=$1 AND used_by IS NULL AND expires_at>now()),'[]') AS invites
-     FROM users WHERE id=$1`,[req.userId]))
+     FROM users WHERE id=$1`,[req.userId])
+  for (const invite of result.invites) invite.invite_code = reveal(invite.invite_code,'invites')
+  send(res,result)
 })
 
 settings.post('/me/invites',async(req,res)=>{
@@ -53,9 +59,7 @@ settings.post('/me/invites',async(req,res)=>{
     const quota = await db.query(
       'UPDATE users SET vouch_quota=vouch_quota-1 WHERE id=$1 AND deactivated_at IS NULL AND vouch_quota>0 RETURNING vouch_quota',[req.userId])
     if (!quota.rows.length) throw new ApiError(403,'NO_QUOTA','No vouches left')
-    const code = await one(
-      `INSERT INTO invite_codes(code,created_by,expires_at) VALUES ($1,$2,now()+interval '48 hours')
-       RETURNING code AS invite_code,expires_at`,[randomBytes(24).toString('base64url'),req.userId],db)
+    const code = await createInvite(db,req.userId)
     return {...code,...quota.rows[0]}
   })
   send(res,result,201)
@@ -81,6 +85,7 @@ settings.delete('/me',async(req,res)=>{
   const rooms = await transaction(async db=>{
     await db.query('UPDATE users SET deactivated_at=now() WHERE id=$1',[id])
     await db.query('DELETE FROM invite_codes WHERE created_by=$1 AND used_by IS NULL',[id])
+    await db.query('DELETE FROM push_devices WHERE user_id=$1',[id])
     await db.query('DELETE FROM live_statuses WHERE user_id=$1',[id])
     await db.query("DELETE FROM connection_pings WHERE (sender_id=$1 OR recipient_id=$1) AND status='PENDING'",[id])
     await db.query('UPDATE break_room_participants SET left_at=now() WHERE user_id=$1 AND left_at IS NULL',[id])

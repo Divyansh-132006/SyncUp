@@ -9,10 +9,13 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@neon/config": "^1.16.0",
+    "@neon/env": "^2.1.27",
     "bcryptjs": "^3.0.2",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.7",
     "pg": "^8.16.0",
     "sharp": "^0.35.6",
     "zod": "^3.25.0"

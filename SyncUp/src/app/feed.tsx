@@ -1,3 +1,4 @@
+import { Bell } from 'lucide-react-native'
 import { useState } from 'react'
 import { ScrollView } from 'react-native'
 import { api } from '@/lib/api'
@@ -29,6 +30,7 @@ export default function Feed() {
     [edit, E] = useState(false),
     [pages, P] = useState(1)
   const { user } = useSession()
+  const { data: badge } = useLoad(() => api.inbox(1), '', 45000)
   const tabId = ['for_you', 'my_circles', 'cross_role'][tabs.indexOf(tab)]
   const { data, state, reload } = useLoad(
     async () => {
@@ -44,7 +46,7 @@ export default function Feed() {
     60000,
   )
   return (
-    <Page title="SyncUp" right={<Create />} refresh={reload}>
+    <Page title="SyncUp" right={<Row><Btn small icon={Bell} hint={String(badge?.unread ?? 0) + " unread notifications"} label={badge?.unread ? String(Math.min(99,badge.unread)) : undefined} bg={badge?.unread ? amber : undefined} on={() => go("/notifications")} /><Create /></Row>} refresh={reload}>
       <Tabs
         items={tabs}
         value={tab}

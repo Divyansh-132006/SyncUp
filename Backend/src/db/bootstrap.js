@@ -1,3 +1,4 @@
+import { seal, mailboxKey } from '../identity.js'
 import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { pool, transaction } from './index.js'
@@ -10,8 +11,8 @@ try {
   await transaction(async client => {
     await client.query('LOCK TABLE users IN EXCLUSIVE MODE')
     const result = await client.query(
-      "INSERT INTO users(email,password_hash,handle,display_name,role_type) SELECT $1,$2,'founder','Founder','EMPLOYEE' WHERE NOT EXISTS (SELECT FROM users)",
-      [address, hash])
+      "INSERT INTO users(email,password_hash,handle,display_name,role_type,email_key) SELECT $1,$2,'founder','Founder','EMPLOYEE',$3 WHERE NOT EXISTS (SELECT FROM users)",
+      [seal(address), hash, mailboxKey(address)])
     if (!result.rowCount) throw new Error('Bootstrap requires an empty users table')
   })
   console.log('Founder password (save securely):', password)

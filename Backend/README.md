@@ -5,7 +5,9 @@ Use Node 22+, npm and PostgreSQL 14+. From Backend in PowerShell, run the follow
 ```powershell
 npm.cmd ci
 createdb -U postgres syncup
+if (Test-Path .env) { throw 'Keep existing .env and its encryption key' }
 Copy-Item .env.example .env
+node -e "const fs=require('node:fs');fs.writeFileSync('.env',fs.readFileSync('.env','utf8').replace('IDENTITY_KEY=', 'IDENTITY_KEY='+require('node:crypto').randomBytes(32).toString('hex')))"
 node -e "const fs=require('node:fs');fs.writeFileSync('.env',fs.readFileSync('.env','utf8').replace('JWT_SECRET=', 'JWT_SECRET='+require('node:crypto').randomBytes(48).toString('hex')))"
 ```
 
@@ -18,6 +20,28 @@ npm.cmd start
 ```
 
 Bootstrap creates the first EMPLOYEE with handle founder only when users is empty. The API defaults to http://localhost:3000. Use JSON bodies and Authorization bearer access tokens. Login accepts password and one of email, handle or identifier. Access tokens last 15 minutes. Refresh tokens last 7 days. POST /api/auth/refresh with JSON `{"refresh_token":"..."}` to receive data.access_token. Keep the original refresh token.
+
+## Institutional signup
+
+Set these server environment variables and restart the API. Use a sending-only Resend key and an address on a verified sending domain. Example values below are placeholders.
+
+```dotenv
+APPROVED_EMAIL_DOMAINS=students.college.example,company.example
+RESEND_FROM=signup@syncup.example
+RESEND_API_KEY=
+```
+
+Approve exact domains only after checking who can obtain an inbox. Include each student subdomain separately. Do not include public mail providers or broad suffixes. A code proves mailbox access only. Both roles share one network. An invite still permits personal email registration without mailbox verification. Only OTP signup sets email_verified_at.
+
+Use Sign up to request a six-digit code, verify within five minutes and finish within 15 minutes. Each address has five attempts per code, one send per minute and five sends per hour. No sender or domain list leaves invites and existing sign-in available. Use HTTPS for real users. HTTP in a development build can expose credentials on the network.
+
+Keep IDENTITY_KEY in a secret manager and back it up separately before migrating existing databases. All API instances must use the same key. Replacing it without a re-encryption migration makes encrypted data inaccessible. Keep historical plaintext backups private. Run npm run migrate before starting the updated API. Migration encrypts account and applicant addresses and retrievable invites, and preserves existing bcrypt hashes. Profiles, messages and other community content are outside this field encryption.
+
+## Activity and device alerts
+
+Run the migration and restart the API. New events populate the Activity inbox for 30 days. Turning off a category hides its entries and suppresses alerts. Turning it back on restores visible history. A block clears activity between those accounts. The inbox has no endpoint for client-created alerts.
+
+For optional mobile push, link the Expo project to EAS and configure Android FCM and iOS APNs credentials. Enable enhanced push security in Expo and provide EXPO_ACCESS_TOKEN only to the backend. Build with an HTTPS EXPO_PUBLIC_API_URL and the expo-notifications plugin, then test on a physical device. Use Settings to enable generic alerts for seven days. Device registration is encrypted and revoked on successful sign-out. If offline, disable notifications in device settings. Delivery is best effort, limited to one alert per device per minute. SyncUp never sends names, post text or message previews in push payloads.
 
 ## Events and readiness
 

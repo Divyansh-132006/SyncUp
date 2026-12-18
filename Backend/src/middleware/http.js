@@ -40,6 +40,7 @@ export function requestContext(req,res,next) {
   const incoming = req.get('X-Request-ID')
   req.id = incoming && /^[a-zA-Z0-9._-]{1,80}$/.test(incoming) ? incoming : randomUUID()
   res.set('X-Request-ID',req.id)
+  res.set('Cache-Control','no-store')
   res.vary('Origin')
   const origin = req.get('Origin')
   if (origin && (origins.has(origin) || origins.has('*'))) {

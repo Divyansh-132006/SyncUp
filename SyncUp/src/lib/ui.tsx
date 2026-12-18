@@ -1,3 +1,4 @@
+import { disablePush } from './push'
 import { Image } from 'expo-image'
 import React, {
   createContext,
@@ -75,6 +76,9 @@ const defaults: Preferences = {
   compact_mode: false,
   low_data_mode: false,
   compress_images: true,
+  notify_posts: true,
+  notify_circles: true,
+  notify_invites: true,
   notify_pings: true,
   notify_dms: true,
   notify_breaks: false,
@@ -199,6 +203,7 @@ export function Provider({ children }: { children: ReactNode }) {
       if (
         [
           'connected',
+          'inbox.changed',
           'status.updated',
           'dm.new',
           'connection.ping',
@@ -208,14 +213,6 @@ export function Provider({ children }: { children: ReactNode }) {
         ].includes(event)
       )
         reload()
-      if (event.startsWith('break.') && prefs.notify_breaks)
-        notice(
-          event === 'break.closed'
-            ? 'ChaiBreak ended'
-            : event === 'break.joined'
-              ? 'A peer joined ChaiBreak'
-              : 'A peer left ChaiBreak',
-        )
       if (
         (event === 'dm.new' ? prefs.notify_dms : prefs.notify_pings) &&
         data.recipient_id === id
@@ -231,7 +228,7 @@ export function Provider({ children }: { children: ReactNode }) {
       stop()
       sub.remove()
     }
-  }, [id, prefs.notify_dms, prefs.notify_pings, prefs.notify_breaks, reload])
+  }, [id, prefs.notify_dms, prefs.notify_pings, reload])
   useEffect(() => {
     if (msg) {
       const t = setTimeout(() => notice(''), 4000)
@@ -260,7 +257,8 @@ export function Provider({ children }: { children: ReactNode }) {
         <Btn
           label="Clear local session"
           on={async () => {
-            await save(null)
+            if (id) await disablePush(id).catch(() => notice('Could not revoke device alerts. Disable them in system settings.'))
+          await save(null)
             setError('')
             setReady(true)
           }}

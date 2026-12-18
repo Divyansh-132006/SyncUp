@@ -1,5 +1,6 @@
+import { seal, digest } from '../../identity.js'
 import { Router } from 'express'
-import { randomBytes } from 'node:crypto'
+import { createInvite } from '../invite.js'
 import { z } from 'zod'
 import { email, field, role } from '../schema.js'
 import { pool, transaction } from '../../db/index.js'
@@ -19,14 +20,14 @@ const application = z.object({
 vouch.post('/request', async (req, res) => {
   const a = application.parse(req.body)
   const { rows } = await pool.query(
-    `INSERT INTO vouch_requests(applicant_name,applicant_email,profile_link,role_type,track,note)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,status,created_at`,
-    [a.applicant_name,a.applicant_email,a.profile_link,a.role_type,a.track,a.note ?? null])
+    `INSERT INTO vouch_requests(applicant_name,applicant_email,profile_link,role_type,track,note,email_key)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,status,created_at`,
+    [a.applicant_name,seal(a.applicant_email,'vouch_requests'),a.profile_link,a.role_type,a.track,a.note ?? null,digest('vouch_requests',a.applicant_email)])
   send(res, rows[0], 201)
 })
 
 vouch.get('/requests', authenticate, async (req, res) => {
-  const { rows } = await pool.query("SELECT * FROM vouch_requests WHERE status='PENDING' ORDER BY created_at,id")
+  const { rows } = await pool.query("SELECT id,applicant_name,profile_link,role_type,track,note,status,created_at FROM vouch_requests WHERE status='PENDING' ORDER BY created_at,id")
   send(res, rows)
 })
 
@@ -42,10 +43,8 @@ vouch.post('/requests/:id/approve', authenticate, async (req, res) => {
       [req.userId])
     if (!quota.rows.length) throw new ApiError(403, 'NO_QUOTA', 'No vouches left')
     await db.query("UPDATE vouch_requests SET status='APPROVED',reviewed_by=$1 WHERE id=$2", [req.userId,id])
-    const invite = await db.query(
-      `INSERT INTO invite_codes(code,created_by,expires_at) VALUES ($1,$2,now()+interval '48 hours')
-       RETURNING code AS invite_code,expires_at`, [randomBytes(24).toString('base64url'),req.userId])
-    return { id, status: 'APPROVED', ...invite.rows[0], ...quota.rows[0] }
+    const invite = await createInvite(db,req.userId)
+    return { id, status: 'APPROVED', ...invite, ...quota.rows[0] }
   })
   send(res, result)
 })

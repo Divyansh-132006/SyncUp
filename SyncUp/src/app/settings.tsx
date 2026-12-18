@@ -1,3 +1,4 @@
+import { enablePush, disablePush, pushAvailable, registered } from '@/lib/push'
 import { useState } from 'react'
 import { Linking, Switch } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
@@ -26,6 +27,7 @@ import { Confirm } from '@/lib/actions'
 
 export default function Settings() {
   const { prefs, configure, user, logout, notice, night } = useSession()
+  const device = useLoad(() => user ? registered(user.id) : Promise.resolve(false))
   const [show, S] = useState(false),
     [password, P] = useState(''),
     [danger, D] = useState(false)
@@ -42,6 +44,9 @@ export default function Settings() {
       | 'compact_mode'
       | 'low_data_mode'
       | 'compress_images'
+      | 'notify_posts'
+      | 'notify_invites'
+      | 'notify_circles'
       | 'notify_pings'
       | 'notify_dms'
       | 'notify_breaks',
@@ -157,7 +162,6 @@ export default function Settings() {
           <T b>
             {a.applicant_name} · {a.track}
           </T>
-          <T>{a.applicant_email}</T>
           {a.note && <T>{a.note}</T>}
           <T select>{a.profile_link}</T>
           <Btn
@@ -232,14 +236,34 @@ export default function Settings() {
         </Card>
       )}
       <T b size={13}>
-        DATA & IN-APP ALERTS
+        DATA & NOTIFICATIONS
       </T>
       <Card>
         {toggle('low_data_mode', 'Low data · tap to load photos')}
         {toggle('compress_images', 'Compress uploads')}
-        {toggle('notify_pings', 'Connection pings')}
+        {toggle('notify_posts', 'Upvotes, replies and reposts')}
+        {toggle('notify_circles', 'Posts in my circles')}
+        {toggle('notify_invites', 'Invite used')}
+        {toggle('notify_pings', 'Requests and connections')}
         {toggle('notify_dms', 'Direct messages')}
-        {toggle('notify_breaks', 'ChaiBreak activity')}
+        {toggle('notify_breaks', 'Peers joining my ChaiBreak')}
+      </Card>
+      <Card>
+        <T b>Device notifications</T>
+        <T size={13}>{pushAvailable ? 'Generic alerts only. Names and private messages stay inside SyncUp. Enable again after seven days.' : 'Push requires a physical device and a configured mobile build with HTTPS. In-app activity is available now.'}</T>
+        {device.state}
+        {pushAvailable && user && device.data !== undefined && <>
+          <Btn label={device.data ? 'Renew alerts for seven days' : 'Enable private alerts'} on={async () => {
+            await enablePush(user.id)
+            device.reload()
+            notice('Device alerts enabled')
+          }} />
+          {device.data && <Btn label="Disable device alerts" on={async () => {
+            await disablePush(user.id)
+            device.reload()
+            notice('Device alerts disabled')
+          }} />}
+        </>}
       </Card>
       <Confirm
         small={false}

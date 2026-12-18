@@ -1,9 +1,11 @@
 import pg from 'pg'
 import { config } from '../config/index.js'
 
+const connection = new URL(config.DATABASE_URL)
+if (connection.hostname.endsWith('.neon.tech')) connection.searchParams.set('sslmode','verify-full')
 export const pool = new pg.Pool({
-  connectionString: config.DATABASE_URL,
-  connectionTimeoutMillis: 5000
+  connectionString: connection.toString(),
+  connectionTimeoutMillis: 15000
 })
 pool.on('error', err => console.error('Idle connection failure', err.code))
 

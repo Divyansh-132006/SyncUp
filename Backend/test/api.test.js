@@ -1,3 +1,4 @@
+import { seal, digest, reveal } from '../src/identity.js'
 import jwt from 'jsonwebtoken'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,15 +10,16 @@ import { PGlite } from '@electric-sql/pglite'
 
 import { migrate } from '../src/db/migrations.js'
 
+process.env.IDENTITY_KEY = randomBytes(32).toString('hex')
 function migrationClient(db) {
-  return { query: (sql,params) => params ? db.query(sql,params) : db.exec(sql) }
+  return { query: (sql,params) => params || /^SELECT/i.test(sql) ? db.query(sql,params) : db.exec(sql) }
 }
 
 test('fresh migration and repeat run', async t => {
   const db = new PGlite()
   t.after(() => db.close())
-  await migrate(migrationClient(db))
-  await migrate(migrationClient(db))
+  await db.transaction(tx => migrate(migrationClient(tx)))
+  await db.transaction(tx => migrate(migrationClient(tx)))
   await db.query('SELECT id FROM direct_messages')
 })
 
@@ -31,7 +33,6 @@ test('Parts 1-3 HTTP workflow', async t => {
   const db = new PGlite()
   t.after(async () => { await db.close(); await pool.end() })
   await db.exec(await readFile(new URL('../src/db/migrations/001_init.sql', import.meta.url),'utf8'))
-  await migrate(migrationClient(db))
   // Embedded PostgreSQL has one connection. Queue whole transactions.
   let tail = Promise.resolve()
   pool.connect = async () => {
@@ -48,6 +49,11 @@ test('Parts 1-3 HTTP workflow', async t => {
   const password = 'test-password'
   await db.query(`INSERT INTO users(email,handle,password_hash,display_name,role_type,vouch_quota)
     VALUES ('first@example.org','first',$1,'First','EMPLOYEE',1)`, [await bcrypt.hash(password, 4)])
+  await db.transaction(tx => migrate(migrationClient(tx)))
+  const stored = (await db.query('SELECT email FROM users')).rows[0].email
+  assert.ok(!stored.includes('@'))
+  assert.equal(reveal(stored),'first@example.org')
+  assert.throws(()=>reveal(stored+'00'))
   const server = app.listen(0,'127.0.0.1')
   await once(server,'listening')
   t.after(() => server.close())
@@ -155,6 +161,20 @@ test('Parts 1-3 HTTP workflow', async t => {
     await call('GET','/api/'+route,401)
   }
 
+  await call('GET','/api/notifications',401)
+  const inbox = auth => get('notifications',auth)
+  const device = {token:'ExponentPushToken[isolated_test_device]',enabled:true}
+  process.env.EXPO_ACCESS_TOKEN=''
+  await post('notifications/device',device,token,503)
+  process.env.EXPO_ACCESS_TOKEN='mock'
+  await post('notifications/device',device,token,200)
+  await post('notifications/device',device,other,409)
+  assert.ok(!(await db.query('SELECT encrypted_token FROM push_devices')).rows[0].encrypted_token.includes('isolated'))
+  await post('notifications/device',{...device,enabled:false},other,200)
+  assert.equal((await db.query('SELECT * FROM push_devices')).rows.length,1)
+  await post('notifications/device',{...device,enabled:false},token,200)
+  process.env.EXPO_ACCESS_TOKEN=''
+  await post('notifications/read',{all:true},token,200)
   const circle = await post('circles',{slug:'design',name:'Design Lab',description:'Sketches'})
   assert.equal((await get('circles?q=DES')).at(0).joined,true)
   assert.deepEqual(await get('circles?q=unknown'),[])
@@ -171,6 +191,8 @@ test('Parts 1-3 HTTP workflow', async t => {
 
   await api('PATCH','users/me',200,{role_type:'STUDENT'},other)
   const local = await post('posts',{body:'Sketch',circle_id:circle.id},other)
+  assert.ok((await inbox(token)).items.some(i=>i.kind==='circle' && i.target===local.id))
+  assert.ok(!(await inbox(other)).items.some(i=>i.target===local.id))
   const poll = await post('posts',{body:'Pick one',poll_question:'Which?',poll_options:['A','B'],duration_hours:1})
   const repost = await post('posts',{repost_of_id:poll.id})
   assert.equal(repost.repost_of_id,poll.id)
@@ -185,6 +207,7 @@ test('Parts 1-3 HTTP workflow', async t => {
   const path = 'posts/'+poll.id
   for (const upvoted of [true,false]) {
     assert.deepEqual(await post(path+'/upvote',{},other,200),{upvoted,upvote_count:Number(upvoted)})
+    assert.equal((await inbox(token)).items.some(i=>i.kind==='like'),upvoted)
   }
   const cast = (index,status = 200) => post(path+'/vote',{option_id:poll.poll_options[index].id},other,status)
   assert.deepEqual((await cast(0)).poll_options.map(o => o.vote_count),[1,0])
@@ -195,6 +218,17 @@ test('Parts 1-3 HTTP workflow', async t => {
   const child = {body:'Because',parent_reply_id:parent.id}
   await post(path+'/replies',child,other)
   await post('posts/'+repost.id+'/replies',child,other,404)
+  const replyAlert = (await inbox(token)).items.find(i=>i.kind==='reply')
+  assert.equal(replyAlert.target,poll.id)
+  assert.equal(replyAlert.unread,true)
+  assert.ok(!(await inbox(other)).items.some(i=>i.id===replyAlert.id))
+  await post('notifications/read',{id:replyAlert.id},other,404)
+  await post('notifications/read',{id:replyAlert.id,recipient:saved.id},token,400)
+  assert.ok((await inbox(token)).items.find(i=>i.id===replyAlert.id).unread)
+  await post('notifications/read',{id:replyAlert.id},token,200)
+  assert.ok(!(await inbox(token)).items.find(i=>i.id===replyAlert.id).unread)
+  const { dispatch } = await import('../src/modules/notifications.js')
+  await dispatch()
   const detail = await get(path)
   assert.equal(detail.replies.length,2)
   assert.ok(detail.replies.some(r => r.parent_reply_id===parent.id))
@@ -208,17 +242,22 @@ test('Parts 1-3 HTTP workflow', async t => {
   await post(dm,{body:'Hi'},token,403)
   await post(ping,{recipient_id:firstId},token,400)
   const pending = await post(ping,{recipient_id:saved.id,context_note:'Design'})
+  assert.ok((await inbox(other)).items.some(i=>i.kind==='ping'))
   assert.equal((await get('connections')).outgoing[0].id,pending.id)
   assert.equal((await get('connections',other)).incoming[0].id,pending.id)
   await post(ping,{recipient_id:saved.id},token,409)
   const respond = (id,status,auth,code) => api('PATCH','connections/pings/'+id,code,{status},auth)
   await respond(pending.id,'ACCEPTED',token,403)
   await post(dm,{body:'Hello'})
+  const activity=await inbox(other)
+  assert.ok(activity.items.some(i=>i.kind==='dm'))
+  assert.ok(!JSON.stringify(activity).includes('Hello'))
   assert.equal((await get(reverse,other))[0].body,'Hello')
   await respond(pending.id,'IGNORED',other,200)
   await get(dm,token,403)
   const incoming = await post(ping,{recipient_id:firstId},other)
   await respond(incoming.id,'ACCEPTED',token,200)
+  assert.ok((await inbox(other)).items.some(i=>i.kind==='accepted'))
   await respond(incoming.id,'IGNORED',token,409)
   assert.equal((await get('connections')).accepted[0].peer_id,saved.id)
   await post(reverse,{body:'Welcome'},other)
@@ -270,6 +309,8 @@ test('Parts 1-3 HTTP workflow', async t => {
   assert.ok((await post(report+saved.id,{reason:'Spam'})).id)
   const publicPost = await post('posts',{body:'Public'},other)
   await post(block+saved.id,{},token,200)
+  assert.equal((await inbox(other)).items.length,0)
+  assert.equal((await inbox(token)).items.length,0)
   assert.deepEqual(await get('status'),[])
   assert.ok(!(await get('posts')).some(p => p.author_id===saved.id))
   assert.ok(!(await get('posts',other)).some(p => p.author_id===firstId))
@@ -291,8 +332,8 @@ test('Parts 1-3 HTTP workflow', async t => {
 
   // Check delivery through actual HTTP streams, including isolation from a third user.
   const { session } = await import('../src/middleware/auth.js')
-  const outsider = await db.query(`INSERT INTO users(email,handle,password_hash,display_name,role_type)
-    SELECT 'observer@example.org','observer',password_hash,'Observer','STUDENT' FROM users WHERE id=$1 RETURNING id`,[firstId])
+  const outsider = await db.query(`INSERT INTO users(email,handle,password_hash,display_name,role_type,email_key)
+    SELECT $2,'observer',password_hash,'Observer','STUDENT',$3 FROM users WHERE id=$1 RETURNING id`,[firstId,seal('observer@example.org'),digest('users','observer@example.org')])
   const observer = session(outsider.rows[0]).access_token
   const streams = new AbortController()
   async function subscribe(access) {
@@ -396,6 +437,7 @@ test('Parts 1-3 HTTP workflow', async t => {
   await api('PATCH',prefsPath,400,{user_id:saved.id})
   const changeset={theme_mode:'DARK',compact_mode:true,low_data_mode:true,notify_dms:false,notify_pings:false,notify_breaks:true,compress_images:false,profile_visibility:'CONNECTIONS',ping_permission:'NOBODY'}
   await api('PATCH',prefsPath,200,changeset)
+  assert.ok(!(await inbox(token)).items.some(i=>['dm','ping','accepted'].includes(i.kind)))
   const persisted=await get(prefsPath)
   for(const [k,v] of Object.entries(changeset))assert.equal(persisted[k],v)
   assert.equal((await get(prefsPath,other)).theme_mode,'SYSTEM')
@@ -459,6 +501,39 @@ test('Parts 1-3 HTTP workflow', async t => {
   await call('POST',register,400,{...input,invite_code:generated.invite_code})
 
   // Rejected input also consumes quota. Each endpoint has an independent bucket.
+  process.env.APPROVED_EMAIL_DOMAINS = 'school.example'
+  process.env.RESEND_API_KEY = 'mock'
+  process.env.RESEND_FROM = 'test@example.org'
+  const { mailer } = await import('../src/modules/auth/otp.js')
+  let code
+  mailer.send = async (_,value) => { code=value }
+  const address = {email:'student@school.example'}
+  const issue = '/api/auth/otp/send'
+  const verify = '/api/auth/otp/verify'
+  await call('POST',issue,400,{email:'student@school.example.evil.org'})
+  await call('POST',issue,200,address)
+  await call('POST',issue,429,address)
+  await call('POST',verify,400,{...address,code:code==='000000'?'111111':'000000'})
+  const {ticket} = await call('POST',verify,200,{...address,code})
+  await call('POST',verify,400,{...address,code})
+  const details = {...address,ticket,handle:'verified',display_name:'Test',role_type:'STUDENT',password}
+  await call('POST',register,400,{...details,email:'other@school.example'})
+  const verified = await call('POST',register,201,details)
+  assert.equal(verified.user.email,address.email)
+  assert.ok(verified.user.email_verified_at)
+  assert.ok(!verified.user.email_key)
+  await call('POST',register,400,details)
+  await call('POST',login,200,{...address,password})
+  const expiredAddress = {email:'expired@school.example'}
+  await call('POST',issue,200,expiredAddress)
+  await db.query("UPDATE signup_codes SET expires_at=now()-interval '1 second'")
+  await call('POST',verify,400,{...expiredAddress,code})
+  const locked = {email:'locked@school.example'}
+  await call('POST',issue,200,locked)
+  for (let i=0;i<5;i++) {
+    await call('POST',verify,400,{...locked,code:code==='999999'?'000000':'999999'})
+  }
+  await call('POST',verify,400,{...locked,code})
   for (const route of ['auth/login','vouch/request','posts','connections/ping']) {
     let limited = false
     for (let i=0; i<31; i++) {

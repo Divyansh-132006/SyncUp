@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router'
 import { Confirm } from '@/lib/actions'
 import { useState } from 'react'
 import { Pressable } from 'react-native'
@@ -21,7 +22,8 @@ import {
 } from '@/lib/ui'
 export default function Chats() {
   const { fg } = usePalette()
-  const [tab, set] = useState('Messages'),
+  const { requests } = useLocalSearchParams()
+  const [tab, set] = useState(requests === '1' ? 'Pings & Requests' : 'Messages'),
     [q, Q] = useState('')
   const { data, state, reload } = useLoad(api.peers)
   const match = (p: Peer) =>

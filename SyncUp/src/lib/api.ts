@@ -30,6 +30,9 @@ function apiOrigin() {
 }
 
 const base = apiOrigin().replace(/\/+$/, '') + '/api/'
+if (!__DEV__ && !base.startsWith('https://')) {
+  throw new Error('Set EXPO_PUBLIC_API_URL to an HTTPS endpoint for release builds.')
+}
 export type Role = 'STUDENT' | 'EMPLOYEE'
 export type User = {
   avatar_url: string | null
@@ -127,8 +130,7 @@ export function save(value: Tokens | null) {
     .catch(() => {})
     .then(async () => {
       if (Platform.OS === 'web') {
-        if (data) sessionStorage.setItem(key, data)
-        else sessionStorage.removeItem(key)
+        sessionStorage.removeItem(key)
       } else if (data) await Secure.setItemAsync(key, data)
       else await Secure.deleteItemAsync(key)
     })
@@ -138,7 +140,7 @@ export async function restore(onExpired: () => void) {
   expired = onExpired
   const data =
     Platform.OS === 'web'
-      ? sessionStorage.getItem(key)
+      ? (sessionStorage.removeItem(key), null)
       : await Secure.getItemAsync(key)
   tokens = data ? JSON.parse(data) : null
   return !!tokens
@@ -239,7 +241,19 @@ async function request<T>(
 }
 const get = <T>(p: string) => request<T>(p)
 const post = <T>(p: string, b: Body = {}) => request<T>(p, 'POST', b)
+export const secureEndpoint = base.startsWith('https://')
+export type Activity = Item & {
+  kind: 'like' | 'comment' | 'reply' | 'repost' | 'ping' | 'accepted' | 'dm' | 'circle' | 'break' | 'invite'
+  display_name: string
+  avatar_url: string | null
+  target: string
+  unread: boolean
+  total: number
+}
 export type Preferences = {
+  notify_posts: boolean
+  notify_circles: boolean
+  notify_invites: boolean
   theme_mode: 'LIGHT' | 'DARK' | 'SYSTEM'
   compact_mode: boolean
   low_data_mode: boolean
@@ -252,6 +266,9 @@ export type Preferences = {
 }
 const remove = (path: string) => request(path, 'DELETE')
 export const api = {
+  inbox: (limit = 40) => get<{unread:number; items:Activity[]}>('notifications?limit='+limit),
+  readActivity: (input: {id:string} | {all:true}) => post('notifications/read',input),
+  pushDevice: (token:string,enabled:boolean) => post('notifications/device',{token,enabled}),
   preferences: () => get<Preferences>('users/me/preferences'),
   updatePreferences: (p: Partial<Preferences>) =>
     request<Preferences>('users/me/preferences', 'PATCH', p),
@@ -281,16 +298,22 @@ export const api = {
   disconnect: (id: string) => remove('connections/pings/' + id),
   login: (identifier: string, password: string) =>
     post<Login>('auth/login', { identifier, password }),
+  requestReset: (email: string) =>
+    post<{ accepted: boolean }>('auth/reset/request', { email }),
+  resetPassword: (email: string, code: string, password: string) =>
+    post<{ changed: boolean }>('auth/reset/confirm', { email, code, password }),
+  sendCode: (email: string) => post<{ sent: boolean }>('auth/otp/send', { email }),
+  verifyCode: (email: string, code: string) =>
+    post<{ ticket: string }>('auth/otp/verify', { email, code }),
   register: (data: {
     email: string
     password: string
     handle: string
     display_name: string
     role_type: Role
-    invite_code: string
-  }) => post<Login>('auth/register', data),
+  } & ({ invite_code: string } | { ticket: string })) => post<Login>('auth/register', data),
   apply: (data: Application) => post<Item>('vouch/request', data),
-  requests: () => get<(Application & Item)[]>('vouch/requests'),
+  requests: () => get<(Omit<Application, 'applicant_email'> & Item)[]>('vouch/requests'),
   approve: (id: string) =>
     post<{ invite_code: string }>('vouch/requests/' + id + '/approve'),
   me: () => get<User>('users/me'),

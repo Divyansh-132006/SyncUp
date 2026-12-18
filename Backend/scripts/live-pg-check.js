@@ -1,3 +1,4 @@
+import { seal, digest } from '../src/identity.js'
 import 'dotenv/config'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -98,9 +99,9 @@ async function run() {
     assert.equal(missing.rowCount,0,'Missing relations: '+missing.rows.map(r => r.name).join(', '))
     console.log('PASS pool and schema,',tables.length,'relations')
     const hash = await bcrypt.hash(password,10)
-    await pool.query(`INSERT INTO users(id,email,handle,password_hash,display_name,role_type,vouch_quota)
-      VALUES ($1,$2,$3,$4,'PG host','EMPLOYEE',1),($5,$6,$7,$4,'PG guest','STUDENT',3)`,
-      [host,email('h'),tag+'h',hash,guest,email('g'),tag+'g'])
+    await pool.query(`INSERT INTO users(id,email,handle,password_hash,display_name,role_type,vouch_quota,email_key)
+      VALUES ($1,$2,$3,$4,'PG host','EMPLOYEE',1,$8),($5,$6,$7,$4,'PG guest','STUDENT',3,$9)`,
+      [host,seal(email('h')),tag+'h',hash,guest,seal(email('g')),tag+'g',digest('users',email('h')),digest('users',email('g'))])
     seeded = true
     const a = session({id:host}).access_token
     const b = session({id:guest}).access_token
@@ -178,10 +179,10 @@ async function run() {
       if (server?.listening) await new Promise(resolve => server.close(resolve))
       if (seeded) {
         await transaction(async db => {
-          await db.query('DELETE FROM vouch_requests WHERE applicant_email=ANY($1::text[])',[applicants])
+          await db.query('DELETE FROM vouch_requests WHERE email_key=ANY($1::text[])',[applicants.map(x=>digest('vouch_requests',x))])
           await db.query('DELETE FROM invite_codes WHERE created_by=$1',[host])
-          await db.query('DELETE FROM users WHERE id IN ($1,$2) OR (vouched_by=$1 AND email=ANY($3::text[]))',
-            [host,guest,applicants])
+          await db.query('DELETE FROM users WHERE id IN ($1,$2) OR (vouched_by=$1 AND email_key=ANY($3::text[]))',
+            [host,guest,applicants.map(x=>digest('users',x))])
         })
         console.log('PASS fixture cleanup')
       }
